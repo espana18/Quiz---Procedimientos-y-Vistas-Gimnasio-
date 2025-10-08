@@ -1,0 +1,249 @@
+
+
+
+-- PREGUNTA 1
+-- Crear las tablas necesarias para el sistema del gimnasio.
+-- Deben incluir las llaves primarias, foráneas y restricciones.
+
+
+DROP TABLE IF EXISTS Reservas;
+DROP TABLE IF EXISTS Clases;
+DROP TABLE IF EXISTS Clientes;
+DROP TABLE IF EXISTS Instructores;
+DROP TABLE IF EXISTS Sedes;
+
+CREATE TABLE Sedes (
+    id_sede INT PRIMARY KEY AUTO_INCREMENT,
+    nombre VARCHAR(100) NOT NULL,
+    direccion VARCHAR(150) NOT NULL
+);
+
+CREATE TABLE Instructores (
+    id_instructor INT PRIMARY KEY AUTO_INCREMENT,
+    nombre VARCHAR(100) NOT NULL,
+    especialidad VARCHAR(80),
+    correo VARCHAR(120) UNIQUE NOT NULL
+);
+
+CREATE TABLE Clientes (
+    id_cliente INT PRIMARY KEY AUTO_INCREMENT,
+    nombre VARCHAR(100) NOT NULL,
+    correo VARCHAR(120) UNIQUE NOT NULL,
+    membresia ENUM('BASICA','PREMIUM') NOT NULL DEFAULT 'BASICA'
+);
+
+CREATE TABLE Clases (
+    id_clase INT PRIMARY KEY AUTO_INCREMENT,
+    id_sede INT NOT NULL,
+    id_instructor INT NOT NULL,
+    nombre VARCHAR(100) NOT NULL,
+    cupo INT NOT NULL CHECK (cupo > 0),
+    fecha_hora DATETIME NOT NULL,
+    duracion_min INT NOT NULL CHECK (duracion_min > 0),
+    FOREIGN KEY (id_sede) REFERENCES Sedes(id_sede),
+    FOREIGN KEY (id_instructor) REFERENCES Instructores(id_instructor)
+);
+
+CREATE TABLE Reservas (
+    id_reserva INT PRIMARY KEY AUTO_INCREMENT,
+    id_cliente INT NOT NULL,
+    id_clase INT NOT NULL,
+    fecha_reserva DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    estado ENUM('RESERVADA','CANCELADA','ASISTIDA') NOT NULL DEFAULT 'RESERVADA',
+    FOREIGN KEY (id_cliente) REFERENCES Clientes(id_cliente),
+    FOREIGN KEY (id_clase) REFERENCES Clases(id_clase),
+    UNIQUE KEY uq_reserva_unica (id_cliente, id_clase)
+);
+
+
+-- PREGUNTA 2
+-- Insertar datos de prueba en las tablas.
+
+
+INSERT INTO Sedes (nombre, direccion) VALUES
+('Centro', 'Calle 10 #5-20'),
+('Norte', 'Av. 3N #45-12'),
+('Sur', 'Cra. 80 #30-55'),
+('Occidente', 'Transv. 5 #72-10'),
+('Oriente', 'Calle 50 #12-34');
+
+INSERT INTO Instructores (nombre, especialidad, correo) VALUES
+('Laura Díaz', 'Spinning', 'laura.diaz@gym.com'),
+('Carlos Rojas', 'CrossFit', 'carlos.rojas@gym.com'),
+('Andrea Méndez', 'Yoga', 'andrea.mendez@gym.com'),
+('Diego Pardo', 'HIIT', 'diego.pardo@gym.com'),
+('Sofía Martínez', 'Pilates', 'sofia.martinez@gym.com');
+
+INSERT INTO Clientes (nombre, correo, membresia) VALUES
+('Juan Pérez', 'juan.perez@correo.com', 'BASICA'),
+('María López', 'maria.lopez@correo.com', 'PREMIUM'),
+('Pedro Gómez', 'pedro.gomez@correo.com', 'BASICA'),
+('Ana Torres', 'ana.torres@correo.com', 'PREMIUM'),
+('Luis Fernández', 'luis.fernandez@correo.com', 'BASICA');
+
+INSERT INTO Clases (id_sede, id_instructor, nombre, cupo, fecha_hora, duracion_min) VALUES
+(1, 1, 'Spinning AM', 10, '2025-10-10 07:00:00', 60),
+(2, 2, 'CrossFit Power', 12, '2025-10-10 18:00:00', 50),
+(3, 3, 'Yoga Flow', 15, '2025-10-11 08:00:00', 70),
+(4, 4, 'HIIT Express', 8,  '2025-10-11 19:00:00', 30),
+(5, 5, 'Pilates Core', 10, '2025-10-12 06:30:00', 55);
+
+INSERT INTO Reservas (id_cliente, id_clase, estado) VALUES
+(1, 1, 'RESERVADA'),
+(2, 1, 'ASISTIDA'),
+(3, 2, 'RESERVADA'),
+(4, 3, 'RESERVADA'),
+(5, 4, 'CANCELADA');
+
+
+-- PREGUNTA 3
+-- Crear un procedimiento almacenado que permita a un cliente
+-- reservar una clase, validando cupos disponibles y duplicados.
+
+
+DELIMITER $$
+
+CREATE PROCEDURE sp_reservar_clase(
+    IN p_id_cliente INT,
+    IN p_id_clase INT,
+    OUT p_cupos_restantes INT
+)
+BEGIN
+    DECLARE v_cupo INT;
+    DECLARE v_ocupados INT;
+    DECLARE v_existente INT;
+
+    SELECT cupo INTO v_cupo FROM Clases WHERE id_clase = p_id_clase;
+    IF v_cupo IS NULL THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Clase no encontrada';
+    END IF;
+
+    SELECT COUNT(*) INTO v_existente FROM Reservas
+    WHERE id_cliente = p_id_cliente AND id_clase = p_id_clase AND estado <> 'CANCELADA';
+    IF v_existente > 0 THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'El cliente ya tiene una reserva activa';
+    END IF;
+
+    SELECT COUNT(*) INTO v_ocupados FROM Reservas
+    WHERE id_clase = p_id_clase AND estado <> 'CANCELADA';
+
+    IF v_ocupados >= v_cupo THEN
+        SET p_cupos_restantes = 0;
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'La clase está llena';
+    ELSE
+        INSERT INTO Reservas (id_cliente, id_clase) VALUES (p_id_cliente, p_id_clase);
+        SET p_cupos_restantes = v_cupo - (v_ocupados + 1);
+    END IF;
+END$$
+
+
+-- PREGUNTA 4
+-- Crear un procedimiento para cancelar una reserva.
+
+
+CREATE PROCEDURE sp_cancelar_reserva(
+    IN p_id_reserva INT
+)
+BEGIN
+    DECLARE v_exist INT;
+    SELECT COUNT(*) INTO v_exist FROM Reservas WHERE id_reserva = p_id_reserva;
+    IF v_exist = 0 THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Reserva no encontrada';
+    END IF;
+    UPDATE Reservas SET estado = 'CANCELADA' WHERE id_reserva = p_id_reserva;
+END$$
+
+
+-- PREGUNTA 5
+-- Crear un procedimiento que calcule el porcentaje de asistencia
+-- de un instructor (asistidas / total no canceladas).
+
+
+CREATE PROCEDURE sp_porcentaje_asistencia_instructor(
+    IN p_id_instructor INT,
+    OUT p_porcentaje DECIMAL(5,2)
+)
+BEGIN
+    DECLARE v_total INT DEFAULT 0;
+    DECLARE v_asistidas INT DEFAULT 0;
+
+    SELECT COUNT(r.id_reserva) INTO v_total
+    FROM Reservas r
+    JOIN Clases c ON r.id_clase = c.id_clase
+    WHERE c.id_instructor = p_id_instructor AND r.estado <> 'CANCELADA';
+
+    SELECT COUNT(r.id_reserva) INTO v_asistidas
+    FROM Reservas r
+    JOIN Clases c ON r.id_clase = c.id_clase
+    WHERE c.id_instructor = p_id_instructor AND r.estado = 'ASISTIDA';
+
+    IF v_total = 0 THEN
+        SET p_porcentaje = 0.00;
+    ELSE
+        SET p_porcentaje = ROUND((v_asistidas / v_total) * 100, 2);
+    END IF;
+END$$
+
+DELIMITER ;
+
+-- PREGUNTA 6
+-- Crear una vista que muestre las clases con el aforo disponible.
+
+
+CREATE VIEW vw_clases_con_aforo AS
+SELECT
+    c.id_clase,
+    c.nombre AS nombre_clase,
+    s.nombre AS sede,
+    i.nombre AS instructor,
+    c.cupo,
+    IFNULL(SUM(CASE WHEN r.estado <> 'CANCELADA' THEN 1 ELSE 0 END),0) AS ocupados,
+    c.cupo - IFNULL(SUM(CASE WHEN r.estado <> 'CANCELADA' THEN 1 ELSE 0 END),0) AS cupos_disponibles,
+    c.fecha_hora
+FROM Clases c
+LEFT JOIN Reservas r ON c.id_clase = r.id_clase
+LEFT JOIN Sedes s ON c.id_sede = s.id_sede
+LEFT JOIN Instructores i ON c.id_instructor = i.id_instructor
+GROUP BY c.id_clase, c.nombre, s.nombre, i.nombre, c.cupo, c.fecha_hora;
+
+
+-- PREGUNTA 7
+-- Crear una vista con resumen de reservas por cliente.
+
+
+CREATE VIEW vw_resumen_reservas_cliente AS
+SELECT
+    cl.id_cliente,
+    cl.nombre AS cliente,
+    cl.membresia,
+    COUNT(r.id_reserva) AS total_reservas,
+    SUM(CASE WHEN r.estado = 'CANCELADA' THEN 1 ELSE 0 END) AS cancelaciones,
+    SUM(CASE WHEN r.estado = 'ASISTIDA' THEN 1 ELSE 0 END) AS asistencias
+FROM Clientes cl
+LEFT JOIN Reservas r ON cl.id_cliente = r.id_cliente
+GROUP BY cl.id_cliente, cl.nombre, cl.membresia;
+
+
+-- PREGUNTA 8
+-- Consultas de prueba 
+
+-- Reservar clase 1 para cliente 3
+SET @cupos = 0;
+CALL sp_reservar_clase(3, 1, @cupos);
+SELECT @cupos AS CuposRestantes;
+
+-- Cancelar reserva 1
+CALL sp_cancelar_reserva(1);
+
+-- Porcentaje de asistencia del instructor 1
+SET @porc = 0;
+CALL sp_porcentaje_asistencia_instructor(1, @porc);
+SELECT @porc AS PorcentajeAsistencia;
+
+-- Ver clases con aforo
+SELECT * FROM vw_clases_con_aforo ORDER BY cupos_disponibles ASC;
+
+-- Resumen de reservas por cliente
+SELECT * FROM vw_resumen_reservas_cliente;
+
+
